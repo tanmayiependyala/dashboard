@@ -1,0 +1,9 @@
+body {
+    background: linear-gradient(135deg, #74ebd5 0%, #ACB6E5 100%);
+    font-family: "Segoe UI", sans-serif;
+  }
+  
+  .card {
+    border-radius: 1.5rem;
+  }
+  
