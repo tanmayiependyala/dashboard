@@ -30,6 +30,7 @@ let USERS = {
       zipcode: "10001",
       dob: "1990-12-10",
       hire_date: "2022-03-15",
+      password:'vishnu'
     },
     {
       id: 3,
@@ -62,32 +63,61 @@ let USERS = {
   ],
 };
 
-//For Session Object
-let currentSession = {
-  isLoggedIn: false,
-  employeeId: null,
-  userId: null,
-  loginTime: null,
-  userData: null,
+////////////////////////LOCAL STORAGE///////////////////////////
+const LS = {
+  get(key, fallback = null) {
+    try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }
+    catch (e) { console.warn('LS.get parse error:', key, e); return fallback; }
+  },
+  set(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+    catch (e) { console.error('LS.set error:', key, e); return false; }
+  },
+  remove(key) { localStorage.removeItem(key); },
+  has(key) { return localStorage.getItem(key) !== null; }
 };
 
-function startUserSession(user) {
-  currentSession.isLoggedIn = true;
-  currentSession.employeeId = user.employee_id;
-  currentSession.userId = user.id;
-  currentSession.loginTime = new Date().toISOString();
-  currentSession.userData = user;
-
-  console.log("Session started:", currentSession);
-  console.log(
-    "Login time:",
-    new Date(currentSession.loginTime).toLocaleString()
-  );
+(function bootstrapData() {
+  if (!LS.has('USERS')) {
+    const seed = USERS; // your current USERS object
+    LS.set('USERS', seed);
+  }
+})();
+function getUsers() {
+  return LS.get('USERS', { admin: [], user: [] });
+}
+function setUsers(nextUsers) {
+  return LS.set('USERS', nextUsers);
 }
 
+function getCurrentUserFromLS() {
+  const pointer = LS.get('currentUser', null);
+  if (!pointer || !pointer.role || !pointer.employee_id) return null;
+
+  const db = getUsers();                            // canonical USERS
+  const list = db[pointer.role] || [];
+  const user = list.find(u => u.employee_id === pointer.employee_id) || null;
+  return user ? { ...user, loginTime: pointer.loginTime || null } : null;
+}
+
+function isUserLoggedIn() {
+  const pointer = LS.get('currentUser', null);
+  return !!(pointer && pointer.employee_id);
+}
+
+function getLoggedInUser() {
+  return getCurrentUserFromLS();
+}
+
+function clearUserSession() {
+  LS.remove('currentUser');
+  LS.remove('USERS');
+}
+
+////////////////////////LOCAL STORAGE/////////////////////////// END
 // For Login Form
 const errorBox = document.getElementById("loginError");
-document.getElementById("loginForm").addEventListener("submit", (e) => {
+function loginSubmit (e) {
   e.preventDefault();
 
   const role = document.getElementById("role").value;
@@ -98,36 +128,39 @@ document.getElementById("loginForm").addEventListener("submit", (e) => {
     alert("Please fill all fields!");
     return;
   }
-  let person = USERS[role].find(
-    (u) => u.employee_id === empId && u.password === password
+  const person = (USERS[role] || []).find(u =>
+    u.employee_id === empId && u.password === password
   );
+  
   if (!person) {
     errorBox.classList.remove("d-none");
     return;
   }
+  
   // Show success message
   alert(
     `Welcome ${person.name}!\nEmployee ID: ${person.employee_id}\nRedirecting to ${role} dashboard...`
   );
-  startUserSession(person);
+  
+  LS.set('currentUser', {
+    role,
+    employee_id: person.employee_id,
+    loginTime: new Date().toISOString()
+  });
   // ✅ Redirect with proper delay
   setTimeout(() => {
     if (role === "admin") {
       window.location.href = "admin.html"; // Removed leading slash
     } else if (role === "user") {
+      console.log("heloooo")
       window.location.href = "user.html"; // Removed leading slash
     }
   }, 500);
-});
-function isUserLoggedIn() {
-  return currentSession.isLoggedIn && currentSession.employeeId !== null;
-}
-
-function getLoggedInUser() {
-  if (isUserLoggedIn()) {
-    return currentSession.userData;
-  }
-  return null;
+};
+//LOG OUT
+function handleLogOut(){
+  clearUserSession();
+  window.location.href='login.html';
 }
 
 //USER INFO DISPLAY
@@ -135,18 +168,11 @@ function getLoggedInUser() {
 function displayUserProfile() {
   console.log("Displaying user profile from session...");
 
-  // Check if user is logged in
-  if (!isUserLoggedIn()) {
-    console.error("No user logged in!");
-    alert("Please log in first!");
-    window.location.href = "login.html";
-    return;
+  const user= getLoggedInUser();
+  if(!user){
+    alert("User does'nt exit!! Please Login!!");
+    window.location.href='login.html';
   }
-
-  // Get current user data from session
-  const user = getLoggedInUser();
-  console.log("Current user:", user);
-
   // Update profile header
   const userNameEl = document.getElementById("userName");
   const userPositionEl = document.getElementById("userPosition");
@@ -157,7 +183,7 @@ function displayUserProfile() {
   if (userPositionEl) userPositionEl.textContent = safeDisplay(user.position);
   if (userDepartmentEl)
     userDepartmentEl.textContent = safeDisplay(user.department);
-  if (userHireDateEl) userHireDateEl.textContent = getHireYear(user.hire_date);
+  if (userHireDateEl) userHireDateEl.textContent = formatDate(user.hire_date);
 
   // Update Personal Information card
   const personalInfo = document.getElementById("personalInfo");
@@ -209,7 +235,7 @@ function displayUserProfile() {
         <div class="row mb-2">
           <div class="col-sm-5"><strong>Login Time:</strong></div>
           <div class="col-sm-7">${new Date(
-            currentSession.loginTime
+            user.loginTime
           ).toLocaleString()}</div>
         </div>
         <div class="row mb-0">
@@ -254,6 +280,30 @@ function displayUserProfile() {
     welcomeMsg.innerHTML = `Welcome, ${user.name}!`;
   }
 }
+// Add this to your script.js (place near the end, after displayUserProfile is defined)
+(function initUserTabs() {
+  const p = location.pathname.toLowerCase();
+  if (!(p.endsWith('/user.html') || p.endsWith('user.html'))) return;
+
+  // Wire all tab links to trigger displayUserProfile when Profile tab is shown
+  const tabLinks = document.querySelectorAll('a[data-bs-toggle="tab"]');
+  tabLinks.forEach(link => {
+    link.addEventListener('shown.bs.tab', (e) => {
+      const target = e.target.getAttribute('href');
+      console.log('Tab switched to:', target);
+      if (target === '#profile' && typeof displayUserProfile === 'function') {
+        displayUserProfile();
+        console.log('displayUserProfile called');
+      }
+    });
+  });
+
+  // Call displayUserProfile once on page load for initial render
+  if (typeof displayUserProfile === 'function') {
+    displayUserProfile();
+    console.log('displayUserProfile called on page load');
+  }
+})();
 
 //helpers
 function formatDate(dateString) {
